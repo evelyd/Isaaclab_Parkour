@@ -16,9 +16,9 @@ from isaaclab.managers import ManagerTermBase, SceneEntityCfg
 from isaaclab.sensors import ContactSensor, RayCaster, RayCasterCamera
 from isaaclab.assets import Articulation
 from isaaclab.utils.math  import euler_xyz_from_quat, wrap_to_pi
-from parkour_isaaclab.envs.mdp.parkours import ParkourEvent 
+from parkour_isaaclab.envs.mdp.parkours import ParkourEvent
 from collections.abc import Sequence
-import numpy as np 
+import numpy as np
 import cv2
 if TYPE_CHECKING:
     from parkour_isaaclab.envs import ParkourManagerBasedRLEnv
@@ -42,19 +42,19 @@ class ExtremeParkourObservations(ManagerTermBase):
         self.measured_heights = torch.zeros(self.num_envs, 132, device=self.device)
         self.env = env
         self.body_id = self.asset.find_bodies('base')[0]
-        
+
     def reset(self, env_ids: Sequence[int] | None = None) -> None:
-        self._obs_history_buffer[env_ids, :, :] = 0. 
+        self._obs_history_buffer[env_ids, :, :] = 0.
 
     def __call__(
         self,
-        env: ParkourManagerBasedRLEnv,        
+        env: ParkourManagerBasedRLEnv,
         asset_cfg: SceneEntityCfg,
         sensor_cfg: SceneEntityCfg,
         parkour_name: str,
         history_length: int,
         ) -> torch.Tensor:
-        
+
         terrain_names = self.parkour_event.env_per_terrain_name
         env_idx_tensor = torch.tensor((terrain_names != 'parkour_flat')).to(dtype = torch.bool, device=self.device)
         invert_env_idx_tensor = torch.tensor((terrain_names == 'parkour_flat')).to(dtype = torch.bool, device=self.device)
@@ -70,14 +70,14 @@ class ExtremeParkourObservations(ManagerTermBase):
                             imu_obs,    #[1,2] 3~4
                             0*self.delta_yaw[:, None],   #[1,1] 5
                             self.delta_yaw[:, None], #[1,1] 6
-                            self.delta_next_yaw[:, None], #[1,1] 7 
-                            0*commands[:, 0:2], #[1,2] 8 
+                            self.delta_next_yaw[:, None], #[1,1] 7
+                            0*commands[:, 0:2], #[1,2] 8
                             commands[:, 0:1],  #[1,1] 9
                             env_idx_tensor,
                             invert_env_idx_tensor,
                             self.asset.data.joint_pos - self.asset.data.default_joint_pos,
                             self.asset.data.joint_vel * 0.05 ,
-                            env.action_manager.get_term('joint_pos').action_history_buf[:, -1],
+                            env.action_manager.get_term('joint_pos').raw_actions,
                             self._get_contact_fill(),
                             ),dim=-1)
         priv_explicit = self._get_priv_explicit()
@@ -90,14 +90,14 @@ class ExtremeParkourObservations(ManagerTermBase):
                                   ],dim=-1)
         obs_buf[:, 6:8] = 0
         self._obs_history_buffer = torch.where(
-            (env.episode_length_buf <= 1)[:, None, None], 
+            (env.episode_length_buf <= 1)[:, None, None],
             torch.stack([obs_buf] * self.history_length, dim=1),
             torch.cat([
                 self._obs_history_buffer[:, 1:],
                 obs_buf.unsqueeze(1)
             ], dim=1)
         )
-        return observations 
+        return observations
 
     def _get_contact_fill(
         self,
@@ -106,17 +106,17 @@ class ExtremeParkourObservations(ManagerTermBase):
         contact = torch.norm(contact_forces, dim=-1) > 2.
         previous_contact_forces = self.contact_sensor.data.net_forces_w_history[:, -1, self.sensor_cfg.body_ids] # N, 4, 3
         last_contacts = torch.norm(previous_contact_forces, dim=-1) > 2.
-        contact_filt = torch.logical_or(contact, last_contacts) 
+        contact_filt = torch.logical_or(contact, last_contacts)
         return (contact_filt.float()-0.5).to(self.device)
-    
+
     def _get_priv_explicit(
         self,
         ):
-        base_lin_vel = self.asset.data.root_lin_vel_b 
+        base_lin_vel = self.asset.data.root_lin_vel_b
         return torch.cat((base_lin_vel * 2.0,
                         0 * base_lin_vel,
                         0 * base_lin_vel), dim=-1).to(self.device)
-    
+
     def _get_priv_latent(
         self,
         ):
@@ -131,15 +131,15 @@ class ExtremeParkourObservations(ManagerTermBase):
         return torch.cat((
             mass_params_tensor,
             friction_coeffs_tensor.unsqueeze(1).to(self.device),
-            (joint_stiffness/ default_joint_stiffness) - 1, 
+            (joint_stiffness/ default_joint_stiffness) - 1,
             (joint_damping/ default_joint_damping) - 1
         ), dim=-1).to(self.device)
-    
+
     def _get_heights(self):
         return torch.clip(self.ray_sensor.data.pos_w[:, 2].unsqueeze(1) - self.ray_sensor.data.ray_hits_w[..., 2] - 0.3, -1, 1).to(self.device)
 
 class image_features(ManagerTermBase):
-    
+
     def __init__(self, cfg: ObservationTermCfg, env: ParkourManagerBasedRLEnv):
         super().__init__(cfg, env)
         self.camera_sensor: RayCasterCamera = env.scene[cfg.params["sensor_cfg"].name]
@@ -148,11 +148,11 @@ class image_features(ManagerTermBase):
         self.buffer_len = cfg.params['buffer_len']
         self.debug_vis = cfg.params['debug_vis']
         self.resize_transform = torchvision.transforms.Resize(
-                                    (resized[0], resized[1]), 
+                                    (resized[0], resized[1]),
                                     interpolation=torchvision.transforms.InterpolationMode.BICUBIC).to(env.device)
-        self.depth_buffer = torch.zeros(self.num_envs,  
-                                        self.buffer_len, 
-                                        resized[0], 
+        self.depth_buffer = torch.zeros(self.num_envs,
+                                        self.buffer_len,
+                                        resized[0],
                                         resized[1]).to(self.device)
 
     def reset(self, env_ids: Sequence[int] | None = None) -> None:
@@ -165,9 +165,9 @@ class image_features(ManagerTermBase):
 
     def __call__(
         self,
-        env: ParkourManagerBasedRLEnv,        
+        env: ParkourManagerBasedRLEnv,
         sensor_cfg: SceneEntityCfg,
-        resize: tuple(int,int), 
+        resize: tuple(int,int),
         buffer_len: int,
         debug_vis:bool
         ):
@@ -175,7 +175,7 @@ class image_features(ManagerTermBase):
             depth_images = self.camera_sensor.data.output["distance_to_camera"].squeeze(-1)
             for env_id, depth_image in enumerate(depth_images):
                 processed_image = self._process_depth_image(depth_image)
-                self.depth_buffer[env_id] = torch.cat([self.depth_buffer[env_id, 1:], 
+                self.depth_buffer[env_id] = torch.cat([self.depth_buffer[env_id, 1:],
                                                     processed_image.to(self.device).unsqueeze(0)], dim=0)
         if self.debug_vis:
             depth_images_np = self.depth_buffer[:, -2].detach().cpu().numpy()
@@ -185,12 +185,12 @@ class image_features(ManagerTermBase):
             rows = []
             ncols = 4
             for i in range(0, len(depth_images_norm), ncols):
-                row = np.hstack(depth_images_norm[i:i+ncols])  
+                row = np.hstack(depth_images_norm[i:i+ncols])
                 rows.append(row)
 
-            grid_img = np.vstack(rows)   
-            cv2.imshow("depth_images_grid", grid_img)
-            cv2.waitKey(1)
+            grid_img = np.vstack(rows)
+            # cv2.imshow("depth_images_grid", grid_img)
+            # cv2.waitKey(1)
         return self.depth_buffer[:, -2].to(env.device)
 
     def _process_depth_image(self, depth_image):
@@ -204,10 +204,10 @@ class image_features(ManagerTermBase):
         return depth_image[:-2, 4:-4]
 
     def _normalize_depth_image(self, depth_image):
-        depth_image = depth_image  # make similiar to scandot 
+        depth_image = depth_image  # make similiar to scandot
         depth_image = (depth_image) / (self.clipping_range)  - 0.5
         return depth_image
-    
+
 class obervation_delta_yaw_ok(ManagerTermBase):
 
     def __init__(self, cfg: ObservationTermCfg, env: ParkourManagerBasedRLEnv):
@@ -216,7 +216,7 @@ class obervation_delta_yaw_ok(ManagerTermBase):
 
     def __call__(
         self,
-        env: ParkourManagerBasedRLEnv,    
+        env: ParkourManagerBasedRLEnv,
         parkour_name: str,
         threshold: float,
         asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
@@ -226,4 +226,4 @@ class obervation_delta_yaw_ok(ManagerTermBase):
             asset: Articulation = env.scene[asset_cfg.name]
             _, _, yaw = euler_xyz_from_quat(asset.data.root_quat_w)
             self.delta_yaw = parkour_event.target_yaw - wrap_to_pi(yaw)
-        return self.delta_yaw < threshold
+        return (self.delta_yaw < threshold).unsqueeze(-1)

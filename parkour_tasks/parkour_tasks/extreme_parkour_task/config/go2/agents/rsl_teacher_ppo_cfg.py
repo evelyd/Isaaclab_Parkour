@@ -11,8 +11,10 @@ from isaaclab.utils import configclass
 @configclass
 class UnitreeGo2ParkourTeacherPPORunnerCfg(ParkourRslRlOnPolicyRunnerCfg):
     num_steps_per_env = 24
-    max_iterations = 50000
+    max_iterations = 10000
     save_interval = 100
+    logger = "wandb"
+    wandb_project = "isaaclab_parkour"
     experiment_name = "unitree_go2_parkour"
     empirical_normalization = False
     policy = ParkourRslRlPpoActorCriticCfg(
@@ -25,7 +27,7 @@ class UnitreeGo2ParkourTeacherPPORunnerCfg(ParkourRslRlOnPolicyRunnerCfg):
         actor = ParkourRslRlActorCfg(
             class_name = "Actor",
             state_history_encoder = ParkourRslRlStateHistEncoderCfg(
-                class_name = "StateHistoryEncoder" 
+                class_name = "StateHistoryEncoder"
             )
         )
     )

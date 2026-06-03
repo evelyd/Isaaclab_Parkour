@@ -112,6 +112,76 @@ def randomize_actuator_gains(
             if isinstance(actuator, DCMotor) or isinstance(actuator, ParkourDCMotor):
                 asset.write_joint_damping_to_sim(damping, joint_ids=actuator.joint_indices, env_ids=env_ids)
 
+def randomize_joint_parameters(
+    env: ManagerBasedEnv,
+    env_ids: torch.Tensor | None,
+    asset_cfg: SceneEntityCfg,
+    friction_distribution_params: tuple[float, float] | None = None,
+    armature_distribution_params: tuple[float, float] | None = None,
+    lower_limit_distribution_params: tuple[float, float] | None = None,
+    upper_limit_distribution_params: tuple[float, float] | None = None,
+    operation: Literal["add", "scale", "abs"] = "abs",
+    distribution: Literal["uniform", "log_uniform", "gaussian"] = "uniform",
+):
+
+    # extract the used quantities (to enable type-hinting)
+    asset: Articulation = env.scene[asset_cfg.name]
+
+    # resolve environment ids
+    if env_ids is None:
+        env_ids = torch.arange(env.scene.num_envs, device=asset.device)
+
+    # resolve joint indices
+    if asset_cfg.joint_ids == slice(None):
+        joint_ids = slice(None)  # for optimization purposes
+    else:
+        joint_ids = torch.tensor(asset_cfg.joint_ids, dtype=torch.int, device=asset.device)
+
+    if env_ids != slice(None) and joint_ids != slice(None):
+        env_ids_for_slice = env_ids[:, None]
+    else:
+        env_ids_for_slice = env_ids
+
+    # sample joint properties from the given ranges and set into the physics simulation
+    # joint friction coefficient
+    if friction_distribution_params is not None:
+        friction_coeff = _randomize_prop_by_op(
+            asset.data.default_joint_friction_coeff.clone(),
+            friction_distribution_params,
+            env_ids,
+            joint_ids,
+            operation=operation,
+            distribution=distribution,
+        )
+
+        # ensure the friction coefficient is non-negative
+        friction_coeff = torch.clamp(friction_coeff, min=0.0)
+
+        # Always set static friction (indexed once)
+        static_friction_coeff = friction_coeff[env_ids_for_slice, joint_ids]
+
+        # Single write call for all versions
+        # Note: dynamic and viscous do not exist in this isaaclab version 0.44.9
+        asset.write_joint_friction_coefficient_to_sim(
+            joint_friction_coeff=static_friction_coeff,
+            joint_ids=joint_ids,
+            env_ids=env_ids,
+        )
+
+    # joint armature
+    if armature_distribution_params is not None:
+        armature = _randomize_prop_by_op(
+            asset.data.default_joint_armature.clone(),
+            armature_distribution_params,
+            env_ids,
+            joint_ids,
+            operation=operation,
+            distribution=distribution,
+        )
+        asset.write_joint_armature_to_sim(
+            armature[env_ids_for_slice, joint_ids], joint_ids=joint_ids, env_ids=env_ids
+        )
+
 def randomize_rigid_body_com(
     env: ManagerBasedEnv,
     env_ids: torch.Tensor | None,
@@ -148,7 +218,7 @@ def push_by_setting_velocity(
     env_ids: torch.Tensor,
     velocity_range: dict[str, tuple[float, float]],
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-):  
+):
     asset: RigidObject | Articulation = env.scene[asset_cfg.name]
     vel_w = asset.data.root_vel_w[env_ids]
     range_list = [velocity_range.get(key, (0.0, 0.0)) for key in ["x", "y", "z", "roll", "pitch", "yaw"]]
@@ -173,7 +243,7 @@ def random_camera_position(
 
     init_rot = torch.tensor(camera_sensor.cfg.offset.rot).repeat(env.num_envs,1).to(env.device)
 
-    if pos_noise_range is not None: 
+    if pos_noise_range is not None:
         pos_range_list = [pos_noise_range.get(key, (0.0, 0.0)) for key in ["x", "y", "z"]]
         pos_ranges = torch.tensor(pos_range_list, device=env.device)
         random_pose = math_utils.sample_uniform(pos_ranges[:,0], pos_ranges[:,1], (env.num_envs,1), device=env.device)
@@ -187,7 +257,7 @@ def random_camera_position(
         init_rot += math_utils.sample_uniform(rot_ranges[:,0], rot_ranges[:,1], (env.num_envs,1), device=env.device)
         random_rot = math_utils.quat_from_euler_xyz(init_rot[:,0],init_rot[:,1],init_rot[:,2])
     else:
-        random_rot = init_rot 
+        random_rot = init_rot
 
     camera_sensor.set_world_poses(
         positions=random_pose,
@@ -195,7 +265,7 @@ def random_camera_position(
         convention=convention,
         env_ids=torch.arange(env.num_envs, dtype=torch.int64, device=env.device),
     )
-    
+
 class randomize_rigid_body_material(ManagerTermBase):
     def __init__(self, cfg: EventTermCfg, env: ManagerBasedEnv):
         """Initialize the term.
@@ -271,7 +341,7 @@ class randomize_rigid_body_material(ManagerTermBase):
                 start_idx = sum(self.num_shapes_per_body[:body_id])
                 end_idx = start_idx + self.num_shapes_per_body[body_id]
                 # assign the new materials
-                # material samples are of shape: num_env_ids x total_num_shapes 
+                # material samples are of shape: num_env_ids x total_num_shapes
                 materials[env_ids, start_idx:end_idx] = material_samples[:, start_idx:end_idx]
         else:
             # assign all the materials

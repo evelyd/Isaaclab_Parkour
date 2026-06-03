@@ -16,10 +16,10 @@ from .actor_critic_with_encoder import ActorCriticRMA
 from rsl_rl.utils import store_code_state
 from rsl_rl.runners.on_policy_runner import OnPolicyRunner
 from .feature_extractors import DefaultEstimator
-from .ppo_with_extractor import PPOWithExtractor 
-from .distillation_with_extractor import DistillationWithExtractor 
-from copy import copy 
-import warnings 
+from .ppo_with_extractor import PPOWithExtractor
+from .distillation_with_extractor import DistillationWithExtractor
+from copy import copy
+import warnings
 
 class OnPolicyRunnerWithExtractor(OnPolicyRunner):
     def __init__(self, env: VecEnv, train_cfg: dict, log_dir: str | None = None, device="cpu"):
@@ -42,7 +42,7 @@ class OnPolicyRunnerWithExtractor(OnPolicyRunner):
 
         obs, extras = self.env.get_observations()
         num_obs = obs.shape[1]
-        
+
         if self.training_type == "rl":
             if "critic" in extras["observations"]:
                 self.privileged_obs_type = "critic"  # actor-critic reinforcement learnig, e.g., PPO
@@ -88,25 +88,25 @@ class OnPolicyRunnerWithExtractor(OnPolicyRunner):
         if self.depth_encoder_cfg is not None:
             alg_class = eval(self.alg_cfg.pop("class_name"))
             self.alg: DistillationWithExtractor = alg_class(
-                                                    policy = policy, 
-                                                    estimator= estimator, 
+                                                    policy = policy,
+                                                    estimator= estimator,
                                                     estimator_paras= self.estimator_cfg,
                                                     depth_encoder_cfg = self.depth_encoder_cfg,
                                                     learning_rate = self.alg_cfg['learning_rate'],
-                                                    policy_cfg = self.policy_cfg, 
+                                                    policy_cfg = self.policy_cfg,
                                                     max_grad_norm = self.alg_cfg['max_grad_norm'],
-                                                    device=self.device, 
+                                                    device=self.device,
                                                     multi_gpu_cfg=self.multi_gpu_cfg
                                                     )
         else:
             self.dagger_update_freq = self.alg_cfg.pop("dagger_update_freq")
             alg_class = eval(self.alg_cfg.pop("class_name"))
             self.alg: PPOWithExtractor = alg_class(
-                                                    policy, 
-                                                    estimator, 
+                                                    policy,
+                                                    estimator,
                                                     self.estimator_cfg,
-                                                    **self.alg_cfg, 
-                                                    device=self.device, 
+                                                    **self.alg_cfg,
+                                                    device=self.device,
                                                     multi_gpu_cfg=self.multi_gpu_cfg
                                                     )
 
@@ -365,10 +365,11 @@ class OnPolicyRunnerWithExtractor(OnPolicyRunner):
                 with torch.no_grad():
                     actions_teacher = self.alg.policy.act_inference(obs, hist_encoding=True, scandots_latent=None)
                     delta_yaw_ok_buffer.append(torch.nonzero(additional_obs["delta_yaw_ok"]).size(0) / additional_obs["delta_yaw_ok"].numel())
-                obs[additional_obs["delta_yaw_ok"], 6:8] = yaw.detach()[additional_obs["delta_yaw_ok"]]
+                yaw_mask = additional_obs["delta_yaw_ok"].squeeze(-1)
+                obs[yaw_mask, 6:8] = yaw.detach()[yaw_mask]
                 actions_student = self.alg.depth_actor(obs, hist_encoding=True, scandots_latent=depth_latent)
                 actions_buffer.append(actions_teacher.detach() - actions_student)
-                
+
                 if it < num_pretrain_iter:
                     # Step the environment
                     obs, _, dones, infos = self.env.step(actions_teacher.detach().to(self.env.device))
@@ -433,7 +434,7 @@ class OnPolicyRunnerWithExtractor(OnPolicyRunner):
             self.save(os.path.join(self.log_dir, f"model_{self.current_learning_iteration}.pt"))
 
     def log_vision(self, locs, width=80, pad=35):
-        
+
         collection_size = self.num_steps_per_env * self.env.num_envs * self.gpu_world_size
         # Update total time-steps and time
         self.tot_timesteps += collection_size
@@ -461,14 +462,14 @@ class OnPolicyRunnerWithExtractor(OnPolicyRunner):
                 else:
                     self.writer.add_scalar("Episode/" + key, value, locs["it"])
                     ep_string += f"""{f'Mean episode {key}:':>{pad}} {value:.4f}\n"""
-        
+
         fps = int(collection_size / (locs["collection_time"] + locs["learn_time"]))
 
         # -- Losses
         for key, value in locs["loss_dict"].items():
             self.writer.add_scalar(f"Loss_depth/{key}", value, locs["it"])
         self.writer.add_scalar("Loss/learning_rate", self.alg.learning_rate, locs["it"])
-        self.writer.add_scalar('Loss_depth/delta_yaw_ok_percent', locs['delta_yaw_ok_percentage'], locs["it"]) 
+        self.writer.add_scalar('Loss_depth/delta_yaw_ok_percent', locs['delta_yaw_ok_percentage'], locs["it"])
 
 
         self.writer.add_scalar("Perf/total_fps", fps, locs["it"])
@@ -586,7 +587,7 @@ class OnPolicyRunnerWithExtractor(OnPolicyRunner):
         if device is not None:
             self.alg.estimator.to(device)
         return self.alg.estimator
-    
+
     def get_depth_encoder_inference_policy(self, device=None):
         self.alg.depth_encoder.eval()
         if device is not None:

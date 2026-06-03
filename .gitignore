@@ -1,0 +1,5 @@
+logs/
+outputs/
+wandb/
+*.pyc
+*.egg-info/
