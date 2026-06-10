@@ -13,6 +13,7 @@ from rsl_rl.modules import (
     EmpiricalNormalization,
 )
 from .actor_critic_with_encoder import ActorCriticRMA
+from .actor_critic_with_encoder_symmetric import ActorCriticSymmRMA
 from rsl_rl.utils import store_code_state
 from rsl_rl.runners.on_policy_runner import OnPolicyRunner
 from .feature_extractors import DefaultEstimator
@@ -61,7 +62,7 @@ class OnPolicyRunnerWithExtractor(OnPolicyRunner):
         estimator_class = eval(self.estimator_cfg.pop("class_name"))
         estimator: DefaultEstimator = estimator_class(**self.estimator_cfg).to(self.device)
         policy_class = eval(self.policy_cfg.pop("class_name"))
-        policy: ActorCriticRMA = policy_class(
+        policy: ActorCriticRMA | ActorCriticSymmRMA = policy_class(
                                              num_privileged_obs, self.env.num_actions, **self.policy_cfg
                                             ).to(self.device)
 

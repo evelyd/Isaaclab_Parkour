@@ -27,6 +27,17 @@ gym.register(
 )
 
 gym.register(
+    id="Isaac-Extreme-Parkour-Teacher-Unitree-Go2-v0-EMLP",
+    entry_point="parkour_isaaclab.envs:ParkourManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.parkour_teacher_cfg:UnitreeGo2TeacherParkourEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_teacher_ppo_cfg:UnitreeGo2ParkourTeacherPPORunnerEMLPCfg",
+        "skrl_cfg_entry_point": f"{agents.__name__}:skrl_parkour_ppo_cfg.yaml",
+    },
+)
+
+gym.register(
     id="Isaac-Extreme-Parkour-Teacher-Unitree-Go2-Play-v0",
     entry_point="parkour_isaaclab.envs:ParkourManagerBasedRLEnv",
     disable_env_checker=True,

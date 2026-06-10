@@ -52,3 +52,23 @@ class UnitreeGo2ParkourTeacherPPORunnerCfg(ParkourRslRlOnPolicyRunnerCfg):
         priv_reg_coef_schedual = [0.0, 0.1, 2000.0, 3000.0],
     )
 
+@configclass
+class UnitreeGo2ParkourTeacherPPORunnerEMLPCfg(UnitreeGo2ParkourTeacherPPORunnerCfg):
+    wandb_project = "isaaclab_parkour_emlp"
+    experiment_name = "unitree_go2_parkour_emlp"
+
+    policy = ParkourRslRlPpoActorCriticCfg(
+        class_name = 'ActorCriticSymmRMA',
+        init_noise_std=1.0,
+        actor_hidden_dims=[512, 256, 128],
+        critic_hidden_dims=[512, 256, 128],
+        scan_encoder_dims = [128, 64, 32],
+        priv_encoder_dims = [64, 20],
+        activation="elu",
+        actor = ParkourRslRlActorCfg(
+            class_name = "Actor",
+            state_history_encoder = ParkourRslRlStateHistEncoderCfg(
+                class_name = "StateHistoryEncoder"
+            )
+        )
+    )
