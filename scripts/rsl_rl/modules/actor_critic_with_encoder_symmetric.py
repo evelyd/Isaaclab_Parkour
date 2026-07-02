@@ -158,8 +158,9 @@ class ActorCriticSymmRMA(nn.Module):
         value = self.critic(critic_obs_geo).tensor
         return value
 
-    def load_state_dict(self, state_dict, strict=True):
-        super().load_state_dict(state_dict, strict=strict)
+    def load_state_dict(self, state_dict, strict=False):
+        # Force strict=False to ignore escnn's computed matrix buffers
+        super().load_state_dict(state_dict, strict=False)
         return True
 
     def reset(self, dones=None):
@@ -299,3 +300,74 @@ class SimpleEMLP(EquivariantModule):
         for name, module in self.net.named_children():
             sequential.add_module(name, module.export())
         return sequential
+
+class EquivariantDepthEncoder(nn.Module):
+    def __init__(self, existing_gspace_0d, existing_prop_type, existing_latent_out_type, buffer_len=1):
+        super().__init__()
+        
+        # --- 1. The 2D CNN (Vision) ---
+        self.gspace_2d = escnn.gspaces.flip2dOnR2()
+        
+        # Depth images are scalar fields (1 channel per frame)
+        self.img_in_type = FieldType(self.gspace_2d, [self.gspace_2d.trivial_repr] * buffer_len)
+        
+        c1, c2 = 16, 32  # CNN Channel dimensions
+        type1 = FieldType(self.gspace_2d, [self.gspace_2d.regular_repr] * c1)
+        type2 = FieldType(self.gspace_2d, [self.gspace_2d.regular_repr] * c2)
+        
+        # Equivariant CNN feature extractor
+        self.features = escnn.nn.SequentialModule(
+            escnn.nn.R2Conv(self.img_in_type, type1, kernel_size=5, stride=2, padding=2),
+            escnn.nn.ReLU(type1),
+            escnn.nn.PointwiseMaxPoolAntialiased(type1, kernel_size=2, stride=2),
+            escnn.nn.R2Conv(type1, type2, kernel_size=3, stride=2, padding=1),
+            escnn.nn.ReLU(type2)
+        )
+
+        # --- 2. The 0D MLP (Bridge) ---
+        self.gspace_0d = existing_gspace_0d
+        group = self.gspace_0d.fibergroup
+        
+        # The pooled CNN features map to 0D regular representations
+        self.cnn_out_type_0d = FieldType(self.gspace_0d, [group.regular_representation] * c2)
+        self.prop_type = existing_prop_type
+        
+        # Input to MLP: Pooled Vision + Proprioception
+        self.mlp_in_type = self.cnn_out_type_0d + self.prop_type
+        
+        # Output of MLP: Latent (matches actor) + Yaw errors (sign flips)
+        self.latent_out_type = existing_latent_out_type
+        rep_flip = group.irrep(1)
+        self.yaw_out_type = FieldType(self.gspace_0d, [rep_flip, rep_flip])
+        
+        self.final_out_type = self.latent_out_type + self.yaw_out_type
+        
+        # Final MLP
+        self.mlp = SimpleEMLP(self.mlp_in_type, self.final_out_type, hidden_dims=[256, 128])
+
+    def forward(self, depth_image, obs_prop):
+        # 1. Ensure depth image has a channel dimension: [Batch, Channels, H, W]
+        if depth_image.dim() == 3:
+            depth_image = depth_image.unsqueeze(1)
+            
+        # 2. Process image through 2D CNN
+        img_geo = GeometricTensor(depth_image, self.img_in_type)
+        cnn_feat = self.features(img_geo)
+        
+        # 3. Global Average Pool (removes spatial H, W dimensions)
+        pooled_tensor = cnn_feat.tensor.mean(dim=[-1, -2]) 
+        
+        # 4. Concatenate the raw PyTorch tensors directly
+        mlp_in_tensor = torch.cat([pooled_tensor, obs_prop], dim=-1)
+        
+        # 5. Wrap the concatenated tensor in the combined 0D FieldType
+        mlp_in_geo = GeometricTensor(mlp_in_tensor, self.mlp_in_type)
+        
+        # 6. Pass to MLP
+        out_geo = self.mlp(mlp_in_geo)
+        
+        return out_geo.tensor
+
+    def detach_hidden_states(self):
+        # Prevents crashing in runner since we aren't using an RNN/GRU
+        pass
